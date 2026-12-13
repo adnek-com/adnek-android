@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">adnek sample</string>
+    <string name="track_event">Track event</string>
+    <string name="track_order">Track order</string>
+    <string name="track_exception">Track exception</string>
+    <string name="consent">Give consent</string>
+    <string name="crash">Crash the app</string>
+</resources>
