@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
+
+First release (wire protocol v1).
+
+Hardened after review before the release:
 
 - Crashes are captured from `init` on, also while the backlog of earlier launches is being sent.
 - Withdrawing consent rewrites the queue file at once (no install id, user id or consent flag left on disk);
@@ -12,9 +16,7 @@
 - URL limits count UTF-8 bytes like the collector; the debug log masks the user id.
 - Publishing: POM developers and SCM, javadoc jar, optional signing, `-Pversion` / `VERSION` override.
 
-## 0.1.0
-
-First release (wire protocol v1).
+Features:
 
 - Screen views (`trackScreen`, optional automatic activity tracking, a Compose Navigation snippet), custom events,
   manual goals, in-app search, outlinks, downloads, content impressions and interactions.
