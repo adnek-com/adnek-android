@@ -65,6 +65,10 @@ Every call returns at once; the work happens on one background thread. Events ar
 batches: every 30 seconds, as soon as 20 are waiting, and when the app goes to the background. Each request carries
 the device time at sending (`sent`), so adnek corrects event times of devices whose clock is wrong.
 
+**Multi-process apps.** The SDK runs in the app's main process only. In other processes (components with
+`android:process`) `init` and all other calls do nothing (with `debug = true` this is logged), because the processes
+would share the SDK's files. Track from the main process.
+
 ## Screens
 
 ```kotlin
@@ -155,6 +159,9 @@ try {
 }
 ```
 
+At most 5 exceptions of one class per minute are kept; the rest are dropped (logged with `debug = true`), so an error
+in a loop does not flood the queue.
+
 **Crash capture** (on by default) wraps the default uncaught exception handler: the crash is written to the app's
 private storage synchronously on the crashing thread, then the previous handler runs as before, so the app still
 ends normally and other crash reporters (initialised before or after adnek) still see the crash. The crash is sent
@@ -166,20 +173,24 @@ scrubs again). Native (NDK) crashes and ANRs are not captured. R8/ProGuard stack
 
 ## Consent and GDPR
 
-By default the SDK is cookieless: it sends a random visitor id that lives in memory for one app launch only and is
-never stored. adnek turns it into a daily hash on the server, so visitors cannot be followed across days; visitors
-then count app launches per day. Nothing that identifies the user is stored on the device, so this mode needs no
-consent banner in most setups (check with your privacy counsel).
+By default the SDK is cookieless: it sends a random visitor id that is new for every app launch. It is never kept
+beyond that: the only copies on the device are in the events of that launch still waiting in the queue (until they
+are sent, at most 24 hours). adnek turns it into a daily hash on the server, so visitors cannot be followed across
+days; visitors then count app launches per day. Nothing that links launches or identifies the user is stored on the
+device, so this mode needs no consent banner in most setups (check with your privacy counsel).
 
 ```kotlin
 Adnek.setConsent(true)            // user agreed: a random install id is stored and sent with `consent: true`
-Adnek.setConsent(false)           // withdrawn: the id is deleted; queued events are sent without it
-Adnek.setOptOut(true)             // nothing is tracked or sent, the queue is deleted; persisted
+Adnek.setConsent(false)           // withdrawn: the id is deleted and the queue rewritten at once (see below)
+Adnek.setOptOut(true)             // at once: nothing more is tracked or sent, the queue is deleted; persisted
 Adnek.setUserId("customer-4711")  // only sent with consent; adnek stores a keyed hash, never the id
 ```
 
-Call `setUserId` after sign-in (and at app start when signed in) and `setUserId(null)` after sign-out; it is held in
-memory only. The SDK never reads the advertising id, the Android ID, the IMEI, accounts, contacts or location.
+Call `setUserId` after sign-in (and at app start when signed in) and `setUserId(null)` after sign-out. Without consent
+it is held in memory only; with consent it is part of the queued events until they are sent. When consent is
+withdrawn, the queue file is rewritten right away: queued events lose the install id, the user id and the consent
+flag and carry the per-launch id instead. The SDK never reads the advertising id, the Android ID, the IMEI, accounts,
+contacts or location.
 
 ### What is stored on the device
 
@@ -187,9 +198,11 @@ In `noBackupFilesDir/adnek/` (app-private, excluded from backups and device tran
 
 | File | Content | When |
 |---|---|---|
-| `queue` | Events not sent yet, one JSON object per line (at most 1000 and about 2 MB; older than 24 h dropped) | until sent |
+| `queue` | Events not sent yet, one JSON object per line (at most 1000 and about 2 MB; older than 24 h dropped), each as sent: with the visitor id (the per-launch id, or the install id with consent) and, with consent, the user id | until sent; deleted on opt-out; rewritten without install id and user id when consent is withdrawn |
 | `state` | App version of the last launch (install/update detection); `optout=true` after an opt-out; `vid` = random install id | version always; opt-out after a choice; `vid` only with consent |
-| `crash` | An uncaught exception not sent yet | from a crash to the next launch |
+| `crash` | An uncaught exception not sent yet (an event like those in `queue`) | from a crash to the next launch |
+
+Files ending in `.tmp` or `.prev` are short-lived copies made while one of these files is replaced or read.
 
 ### What is sent with every event
 
@@ -222,7 +235,8 @@ Collection is optional for the user if your app offers an opt-out (`setOptOut`).
 
 - **Nothing arrives.** Init with `debug = true` and watch Logcat with the tag `adnek`: every queued event and every
   response is logged. `dryRun = true` logs events without sending them.
-- **Send now.** `Adnek.flush()` sends the queue immediately, ignoring a running backoff.
+- **Send now.** `Adnek.flush()` sends the queue immediately, ignoring a running backoff. After a `429` it still waits
+  for the time the server asked for (`Retry-After`, at least 1 second).
 - **Emulator with a local adnek.** Use `http://10.0.2.2:<port>` in a debuggable build and allow cleartext for that
   host in your debug network security config (Android blocks plain HTTP by default since API 28).
 - **`400` in the log.** The site id is wrong or the site is not an app.

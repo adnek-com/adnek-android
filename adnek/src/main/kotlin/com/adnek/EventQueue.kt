@@ -4,9 +4,12 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Persistent, bounded event queue in [file]: one encoded event per line, oldest first. Adding appends a line; sending
- * and trimming rewrite the file (write a temporary file, then rename). Over [maxEvents] or [maxBytes] the oldest
- * events are dropped; events older than 24 hours are dropped before sending (the collector rejects them anyway).
+ * Persistent, bounded event queue in [file]: one encoded event per line, oldest first. Adding appends a line; trimming
+ * and [rewrite] rewrite the file (write a temporary file, then rename); sent and stale events leave the file at the
+ * next [persist], once per send run instead of once per batch (a crash before it resends them: the collector stores
+ * each `eid` once). When it holds more than [maxEvents] or [maxBytes], the oldest 10 % are dropped at once, so a full
+ * queue is not rewritten for every new event. Events older than 24 hours are dropped before sending (the collector
+ * rejects them anyway).
  *
  * Not thread-safe: the SDK uses it from its single worker thread.
  */
@@ -20,6 +23,7 @@ internal class EventQueue(
 
     private val items = ArrayDeque<Entry>()
     private var bytes = 0
+    private var dirty = false // the file still holds removed events
 
     init {
         if (file.exists()) {
@@ -41,7 +45,7 @@ internal class EventQueue(
     fun add(json: String, ts: Long) {
         items.addLast(Entry(json, ts))
         bytes += json.length
-        if (trim()) save() else runCatching { file.parentFile?.mkdirs(); file.appendText(json + "\n") }
+        if (trim() || dirty) save() else runCatching { file.parentFile?.mkdirs(); file.appendText(json + "\n") }
     }
 
     /**
@@ -53,7 +57,7 @@ internal class EventQueue(
         val cutoff = now - MAX_AGE_MS
         if (items.removeAll { it.ts < cutoff }) {
             bytes = items.sumOf { it.json.length }
-            save()
+            dirty = true
         }
         val out = ArrayList<Entry>()
         var size = 2
@@ -66,32 +70,50 @@ internal class EventQueue(
         return out
     }
 
-    /** Removes sent or dropped events (by identity, so a queue cleared or trimmed meanwhile stays consistent). */
+    /**
+     * Removes sent or dropped events (by identity, so a queue cleared or trimmed meanwhile stays consistent); the file
+     * follows at [persist].
+     */
     fun remove(entries: Collection<Entry>) {
         val gone = entries.toSet()
         if (items.removeAll { it in gone }) {
             bytes = items.sumOf { it.json.length }
-            save()
+            dirty = true
         }
+    }
+
+    /** Writes removals to the file. */
+    fun persist() {
+        if (dirty) save()
+    }
+
+    /** Replaces every queued event by [f] of it and rewrites the file at once (consent revoked). */
+    fun rewrite(f: (String) -> String) {
+        val old = items.toList()
+        items.clear()
+        old.forEach { items.addLast(Entry(f(it.json), it.ts)) }
+        bytes = items.sumOf { it.json.length }
+        save()
     }
 
     fun clear() {
         items.clear()
         bytes = 0
+        dirty = false
         file.delete()
     }
 
-    /** Drops the oldest events over the bounds; true when it dropped any. */
+    /** Over the bounds, drops the oldest events down to 90 % of them; true when it dropped any. */
     private fun trim(): Boolean {
-        var dropped = false
-        while (items.size > maxEvents || (bytes > maxBytes && items.size > 1)) {
+        if (items.size <= maxEvents && bytes <= maxBytes) return false
+        while (items.size > 1 && (items.size > maxEvents * 9 / 10 || bytes > maxBytes / 10 * 9)) {
             bytes -= items.removeFirst().json.length
-            dropped = true
         }
-        return dropped
+        return true
     }
 
     private fun save() {
+        dirty = false
         runCatching { writeAtomically(file, items.joinToString("") { it.json + "\n" }) }
     }
 

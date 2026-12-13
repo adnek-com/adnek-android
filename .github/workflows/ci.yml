@@ -21,6 +21,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests and Android lint
         run: ./gradlew check --stacktrace
+      - name: Publish to Maven Local (POM, sources and javadoc jars; unsigned without keys)
+        run: ./gradlew publishToMavenLocal --stacktrace
       - name: Lint and test reports
         if: failure()
         uses: actions/upload-artifact@v4

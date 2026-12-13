@@ -14,7 +14,7 @@ class AdnekTest {
     private lateinit var tracker: Tracker
 
     @Before fun setUp() {
-        tracker = Tracker(1, AppContext("com.example.shop", version = "1.0"), tempDir(), FakeTransport(), {}, {})
+        tracker = Tracker(1, AppContext("com.example.shop", version = "1.0"), tempDir().let { d -> { d } }, FakeTransport(), {}, {})
         tracker.start()
         tracker.flush(force = true) // sends app_install, so the queue holds only what a test tracks
         Adnek.warn = { warnings += it }

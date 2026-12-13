@@ -1,6 +1,7 @@
 package com.adnek
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -8,11 +9,13 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -22,9 +25,12 @@ import kotlin.math.roundToInt
  * adnek app analytics. Call [init] once in `Application.onCreate`, then track from anywhere; every call returns at
  * once and does its work on a background thread.
  *
- * Privacy by default: without [setConsent] the visitor id is random per app launch and held in memory only. Nothing
- * is tracked after [setOptOut]. Invalid calls (empty names, bad amounts) are dropped and logged as warnings; the SDK
- * never throws into the app after [init].
+ * Privacy by default: without [setConsent] the visitor id is random per app launch; it is never written to the state
+ * file, only into the queued events that carry it until they are sent. Nothing is tracked after [setOptOut]. Invalid
+ * calls (empty names, bad amounts) are dropped and logged as warnings; the SDK never throws into the app after [init].
+ *
+ * The SDK runs in the app's main process only: in other processes of a multi-process app (`android:process`) [init]
+ * and every other call do nothing.
  */
 public object Adnek {
     private const val TAG = "adnek"
@@ -33,25 +39,35 @@ public object Adnek {
     /** Runs a task on the worker thread; null until [init]. */
     @Volatile private var runner: ((Runnable) -> Unit)? = null
 
-    /** Created on the worker thread (it reads files), so only worker tasks and the crash handler use it. */
+    /** Set by [init] before any work starts, so the crash handler sees it from the first moment. */
     @Volatile private var tracker: Tracker? = null
+
+    /** [init] ran in a process other than the main one: every call is a no-op. */
+    @Volatile private var otherProcess = false
 
     internal var warn: (String) -> Unit = { Log.w(TAG, it) }
     internal var clock: () -> Long = System::currentTimeMillis
 
     /**
-     * Starts the SDK. Call once, in `Application.onCreate`; later calls are ignored. Throws an
-     * [IllegalArgumentException] for an endpoint that is not HTTPS (see [AdnekConfig.endpoint]).
+     * Starts the SDK. Call once, in `Application.onCreate`; later calls are ignored, and so are calls in a process
+     * other than the app's main process. Throws an [IllegalArgumentException] for an endpoint that is not HTTPS (see
+     * [AdnekConfig.endpoint]).
      */
     @JvmStatic
     @Synchronized
     public fun init(context: Context, config: AdnekConfig) {
-        if (runner != null) return warn("Adnek.init was called before; ignored")
+        if (runner != null || otherProcess) return warn("Adnek.init was called before; ignored")
         val app = context.applicationContext
+        val log: (String) -> Unit = if (config.debug || config.dryRun) { m -> Log.d(TAG, m) } else { _ -> }
+        // The processes of an app share the SDK's files: two writers would corrupt the queue and send it twice.
+        val process = processName(app)
+        if (!isMainProcess(process, app.applicationInfo.processName ?: app.packageName)) {
+            otherProcess = true
+            return log("process $process is not the app's main process: adnek does nothing here")
+        }
         val debuggable = (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val url = eventUrl(config.endpoint, allowLocalHttp = debuggable)
         val ctx = loadContext(app, config.appId)
-        val log: (String) -> Unit = if (config.debug || config.dryRun) { m -> Log.d(TAG, m) } else { _ -> }
 
         val executor = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "adnek").apply { isDaemon = true } }
         var retry: ScheduledFuture<*>? = null // worker thread only
@@ -59,35 +75,48 @@ public object Adnek {
             retry?.cancel(false)
             retry = executor.schedule(safely { tracker?.flush(force = true) }, delay, TimeUnit.MILLISECONDS)
         }
-        runner = { executor.execute(safely(it::run)) }
-        executor.execute(
-            safely {
-                val dir = File(app.noBackupFilesDir, "adnek")
-                val transport = HttpTransport(url, ctx.userAgent)
-                tracker = Tracker(config.siteId, ctx, dir, transport, scheduleRetry, log, config.dryRun).also { it.start() }
-            },
-        )
+        val dir = { File(app.noBackupFilesDir, "adnek") }
+        begin(Tracker(config.siteId, ctx, dir, HttpTransport(url, ctx.userAgent), scheduleRetry, log, config.dryRun), executor, config.captureCrashes)
         executor.scheduleWithFixedDelay(safely { tracker?.flush(force = false) }, FLUSH_INTERVAL_S, FLUSH_INTERVAL_S, TimeUnit.SECONDS)
-        if (config.captureCrashes) captureCrashes()
         (app as? Application)?.registerActivityLifecycleCallbacks(Lifecycle(config.trackActivities))
+    }
+
+    /**
+     * Wires [t] up: it is installed at once, so the crash handler reports crashes from here on, also while the worker
+     * still loads the files or sends the backlog of earlier launches (a task of its own, after [Tracker.start]).
+     */
+    internal fun begin(t: Tracker, executor: Executor, captureCrashes: Boolean) {
+        tracker = t
+        executor.execute(safely(t::start))
+        executor.execute(safely(t::sendBacklog))
+        runner = { executor.execute(safely(it::run)) }
+        if (captureCrashes) captureCrashes()
     }
 
     // --- privacy ---
 
     /**
      * `true` stores a random install id on the device and sends it with `consent: true`, so visits of later launches
-     * are linked. `false` deletes the id; the per-launch id is used again, also for events still queued.
+     * are linked. `false` deletes the id and rewrites the queue file at once: queued events lose the install id, the
+     * user id and the consent flag and carry the per-launch id instead.
      */
     @JvmStatic
     public fun setConsent(granted: Boolean): Unit = post { it.setConsent(granted) }
 
-    /** `true` stops tracking and deletes queued events; persisted until called with `false`. */
+    /**
+     * `true` stops tracking and deletes queued events; persisted until called with `false`. Takes effect at once: a
+     * send in progress stops after its current request.
+     */
     @JvmStatic
-    public fun setOptOut(optOut: Boolean): Unit = post { it.setOptOut(optOut) }
+    public fun setOptOut(optOut: Boolean) {
+        if (optOut) tracker?.optedOut = true // not behind a running send on the worker
+        post { it.setOptOut(optOut) }
+    }
 
     /**
-     * The signed-in user's id (at most 200 characters), `null` after sign-out. Held in memory only and sent only with
-     * consent; adnek stores a keyed hash of it, never the id.
+     * The signed-in user's id (at most 200 characters), `null` after sign-out. Sent only with consent: then it is in the
+     * events queued on the device until they are sent (and removed from them when consent is withdrawn); otherwise it
+     * is held in memory only. adnek stores a keyed hash of it, never the id.
      */
     @JvmStatic
     public fun setUserId(userId: String?) {
@@ -223,16 +252,16 @@ public object Adnek {
     /**
      * A handled (or, with [fatal], unhandled) exception: its class, its message (at most 256 characters) and its stack
      * trace with causes (at most 16 KiB). E-mail addresses and runs of 7 or more digits are replaced before queueing.
-     * A fatal exception is sent right away.
+     * A fatal exception is sent right away. At most 5 exceptions of one class per minute are kept, the rest dropped.
      */
     @JvmStatic
     @JvmOverloads
     public fun trackException(throwable: Throwable, fatal: Boolean = false) {
-        track("exception", Tracker.exceptionFields(throwable, fatal))
-        if (fatal) flush()
+        val ts = clock()
+        post { it.exception(throwable, fatal, ts) } // the stack is built on the worker: nothing here can throw
     }
 
-    /** Sends queued events now, ignoring a running backoff. */
+    /** Sends queued events now, ignoring a running backoff (but not a rate limit the server asked for). */
     @JvmStatic
     public fun flush(): Unit = post { it.flush(force = true) }
 
@@ -242,12 +271,25 @@ public object Adnek {
     internal fun install(t: Tracker?, run: ((Runnable) -> Unit)?) {
         tracker = t
         runner = run
+        otherProcess = false
     }
 
     private fun post(task: (Tracker) -> Unit) {
-        val run = runner ?: return warn("call Adnek.init(context, AdnekConfig(...)) first")
+        val run = runner ?: return if (otherProcess) Unit else warn("call Adnek.init(context, AdnekConfig(...)) first")
         run(Runnable { tracker?.let(task) })
     }
+
+    /** False only for a known process name that is not the main process's (unknown: assume the main process). */
+    internal fun isMainProcess(process: String?, mainProcess: String): Boolean = process == null || process == mainProcess
+
+    private fun processName(app: Context): String? = runCatching {
+        if (Build.VERSION.SDK_INT >= 28) {
+            Application.getProcessName()
+        } else {
+            val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            am.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName
+        }
+    }.getOrNull()
 
     private fun track(type: String, fields: JSONObject) {
         val ts = clock()
@@ -347,7 +389,7 @@ public object Adnek {
     }
 
     /** Flushes when the app goes to the background; optionally tracks activities as screens. */
-    private class Lifecycle(private val trackActivities: Boolean) : Application.ActivityLifecycleCallbacks {
+    internal class Lifecycle(private val trackActivities: Boolean) : Application.ActivityLifecycleCallbacks {
         private var started = 0
         private var lastActivity: String? = null
 

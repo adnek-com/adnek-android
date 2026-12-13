@@ -34,6 +34,12 @@ private val digits = Regex("(?<!0x)(?<!abs )(?<!virt )\\b\\d{7,}\\b")
 internal fun clip(s: String, max: Int): String =
     if (s.length <= max || s.codePointCount(0, s.length) <= max) s else s.substring(0, s.offsetByCodePoints(0, max))
 
+internal fun utf8Size(s: String): Int = s.toByteArray(Charsets.UTF_8).size
+
+/** An event's JSON for the debug log: the user id replaced, so Logcat never shows it. */
+internal fun forLog(json: String): String =
+    if (!json.contains("\"uid\"")) json else runCatching { JSONObject(json).put("uid", "<uid>").toString() }.getOrDefault("<event>")
+
 /** [s] cut to at most [max] UTF-8 bytes, on a code point boundary. */
 internal fun clipBytes(s: String, max: Int): String {
     val b = s.toByteArray(Charsets.UTF_8)
@@ -73,7 +79,7 @@ internal fun slugPath(name: String): String =
 internal fun scrub(s: String): String = s.replace(email, "<email>").replace(digits, "<num>")
 
 internal fun isHttpUrl(s: String): Boolean {
-    if (s.length > MAX_URL) return false
+    if (utf8Size(s) > MAX_URL) return false // the collector counts bytes
     val u = runCatching { URI(s) }.getOrNull() ?: return false
     return (u.scheme == "http" || u.scheme == "https") && !u.host.isNullOrEmpty()
 }

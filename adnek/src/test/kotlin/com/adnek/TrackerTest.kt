@@ -15,8 +15,8 @@ class TrackerTest {
     private val uuid = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
     private fun tracker(version: String = "1.0") =
-        Tracker(7, AppContext("com.example.shop", version = version, lang = "de-DE"), dir, transport, {}, {}, clock = clock)
-            .also { it.start() }
+        Tracker(7, AppContext("com.example.shop", version = version, lang = "de-DE"), { dir }, transport, {}, {}, clock = clock)
+            .also { it.start(); it.sendBacklog() }
 
     private fun Tracker.queued() = queue.entries.map { JSONObject(it.json) }
     private fun Tracker.event(name: String) = track("event", JSONObject().put("name", name), clock.now)
@@ -92,17 +92,66 @@ class TrackerTest {
         assertTrue(tracker().hasConsent)
     }
 
-    @Test fun revokedConsentStripsQueuedEventsAtSend() {
+    @Test fun revokedConsentRewritesTheQueueFileAtOnce() {
         val t = tracker()
         t.setConsent(true)
         t.setUserId("u-1")
         val installId = t.visitorId
         t.event("x")
+        assertTrue(File(dir, "queue").readText().contains(installId))
         t.setConsent(false)
+        val onDisk = File(dir, "queue").readText()
+        assertFalse(onDisk.contains(installId) || onDisk.contains("u-1") || onDisk.contains("consent"))
+        assertEquals(2, onDisk.lines().count { it.contains("\"vid\":\"${t.visitorId}\"") }) // the per-launch id
         t.flush(force = true)
-        val sent = transport.events(0)
-        assertTrue(sent.none { it.has("consent") || it.has("uid") || it.getString("vid") == installId })
+        assertTrue(transport.events(0).none { it.has("consent") || it.has("uid") || it.getString("vid") == installId })
         assertFalse(tracker().hasConsent)
+    }
+
+    @Test fun optOutStopsAMultiBatchSendAfterTheRequestInFlight() {
+        val t = tracker()
+        repeat(Tracker.FLUSH_AT - 2) { t.event("e$it") }
+        repeat(100) { t.queue.add(JSONObject().put("ts", clock.now).toString(), clock.now) } // 3 batches
+        Adnek.install(t) { } // the worker is busy with this send: posted tasks wait
+        transport.onPost = { Adnek.setOptOut(true) }
+        try {
+            t.flush(force = true)
+        } finally {
+            Adnek.install(null, null)
+        }
+        assertEquals(1, transport.bodies.size)
+        t.event("after")
+        assertEquals(69, t.queue.size) // 119 queued, 50 sent; nothing tracked after the opt-out
+    }
+
+    @Test fun atMostFiveExceptionsPerTypeAndMinute() {
+        val t = tracker()
+        t.flush(force = true)
+        repeat(7) { t.exception(IllegalStateException("x"), fatal = false, clock.now) }
+        t.exception(IllegalArgumentException("y"), fatal = false, clock.now)
+        assertEquals(6, t.queue.size)
+        clock.now += 60_000
+        t.exception(IllegalStateException("x"), fatal = false, clock.now)
+        assertEquals(7, t.queue.size)
+    }
+
+    @Test fun screenUrlsAreCutInUtf8Bytes() {
+        val t = tracker()
+        t.deepLink("utm_source=x")
+        t.screen("Long", "ü".repeat(1100), clock.now)
+        val url = t.queued().last().getString("url")
+        assertTrue(url.toByteArray().size <= MAX_URL)
+        assertFalse(url.contains("utm_source")) // no room left for the campaign
+    }
+
+    @Test fun debugLogNeverShowsTheUserId() {
+        val logs = mutableListOf<String>()
+        val t = Tracker(7, AppContext("com.example.shop"), { dir }, transport, {}, { logs += it }, clock = clock).also { it.start() }
+        t.setConsent(true)
+        t.setUserId("jane-4711")
+        t.event("x")
+        assertTrue(logs.any { it.startsWith("queued:") && it.contains("\"uid\":\"<uid>\"") })
+        assertTrue(logs.none { it.contains("jane-4711") })
     }
 
     @Test fun optOutClearsTheQueueStopsTrackingAndPersists() {
@@ -163,7 +212,7 @@ class TrackerTest {
 
     @Test fun dryRunQueuesNothing() {
         val logs = mutableListOf<String>()
-        val t = Tracker(7, AppContext("com.example.shop"), dir, transport, {}, { logs += it }, dryRun = true, clock = clock).also { it.start() }
+        val t = Tracker(7, AppContext("com.example.shop"), { dir }, transport, {}, { logs += it }, dryRun = true, clock = clock).also { it.start() }
         t.event("x")
         t.flush(force = true)
         assertEquals(0, t.queue.size)

@@ -7,11 +7,14 @@ import java.nio.file.Files
 
 /** Records request bodies and answers with scripted responses (default 202). */
 internal class FakeTransport(vararg responses: Response?) : Transport {
+    /** Runs before each answer, e.g. to change state while a request is in flight. */
+    var onPost: () -> Unit = {}
     val responses = ArrayDeque(responses.toList())
     val bodies = mutableListOf<String>()
 
     override fun post(body: String): Response? {
         bodies += body
+        onPost()
         return if (responses.isEmpty()) Response(202) else responses.removeFirst()
     }
 

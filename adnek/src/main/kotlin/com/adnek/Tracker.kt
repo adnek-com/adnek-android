@@ -8,43 +8,50 @@ import java.util.UUID
 
 /**
  * The SDK's state and event building, free of Android APIs. Every method except [persistCrash] runs on the SDK's
- * single worker thread ([Adnek] posts to it), so state needs no locks; fields [persistCrash] reads from a crashing
- * thread are volatile.
+ * single worker thread ([Adnek] posts to it), [start] first, so state needs no locks; fields [persistCrash] reads from
+ * a crashing thread are volatile. Constructing it does no I/O, so [Adnek.init] creates it on the calling thread and
+ * crashes are captured from then on.
  *
- * Files in [dir] (app-private, excluded from backups): `queue` (events not sent yet), `state` (app version of the
- * last launch, opt-out, install id with consent) and `crash` (a crash written by the crashing thread, queued at the
- * next launch).
+ * Files in the directory [dirOf] returns (app-private, excluded from backups): `queue` (events not sent yet, each with
+ * its visitor id and, with consent, the user id), `state` (app version of the last launch, opt-out, install id with
+ * consent) and `crash` (a crash written by the crashing thread, queued at the next launch).
  */
 internal class Tracker(
     private val siteId: Int,
     private val ctx: AppContext,
-    private val dir: File,
+    dirOf: () -> File,
     transport: Transport,
     scheduleRetry: (Long) -> Unit,
     private val log: (String) -> Unit,
     private val dryRun: Boolean = false,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val stateFile = File(dir, "state")
-    private val crashFile = File(dir, "crash")
+    private val dir by lazy(dirOf) // resolving it may touch the disk; first used by start() on the worker
+    private val stateFile get() = File(dir, "state")
+    private val crashFile get() = File(dir, "crash")
     private val state = Properties()
 
-    val queue = EventQueue(File(dir, "queue"))
-    private val dispatcher = Dispatcher(queue, transport, ::prepare, scheduleRetry, log, clock)
+    lateinit var queue: EventQueue
+        private set
+    private val dispatcher by lazy { Dispatcher(queue, transport, { optedOut }, scheduleRetry, log, clock) }
 
-    /** Random per launch, never stored: the visitor id without consent. */
+    /** Random per launch, not in the state file (queued events carry it until sent): the visitor id without consent. */
     private val launchVid = randomHex()
 
     @Volatile private var installId: String? = null // set = consent given
 
+    /** Also set directly by [Adnek.setOptOut] on the calling thread, so a send in progress stops after its request. */
     @Volatile var optedOut = false
-        private set
 
     @Volatile private var userId: String? = null
 
     @Volatile private var screenUrl = "app://${ctx.appId}/"
 
     private var campaign: String? = null // query of the last deep link, for the next screen view
+
+    // Handled exceptions per type in the current minute, see [exception].
+    private var exceptionMinute = 0L
+    private val exceptionCounts = HashMap<String, Int>()
 
     /**
      * app_install / app_update of this launch. It waits for the first event and takes its URL (with a deep link's
@@ -59,8 +66,12 @@ internal class Tracker(
     /** The visitor id sent now: the install id with consent, else the per-launch id. */
     val visitorId: String get() = installId ?: launchVid
 
-    /** Loads the stored state, detects an install or update, and queues a crash of the previous launch. */
+    /**
+     * Loads the queue and the stored state, detects an install or update, and queues a crash of the previous launch.
+     * Sends nothing: [sendBacklog] is a task of its own.
+     */
     fun start() {
+        queue = EventQueue(File(dir, "queue"))
         runCatching { stateFile.inputStream().use(state::load) }
         optedOut = state.getProperty(OPT_OUT) == "true"
         installId = state.getProperty(INSTALL_ID)
@@ -77,13 +88,20 @@ internal class Tracker(
             saveState()
         }
 
-        if (crashFile.exists()) {
-            runCatching { crashFile.readLines() }.getOrDefault(emptyList()).forEach { line ->
+        // Moved aside first: a crash written while this runs stays in `crash` for the next launch.
+        val prevCrash = File(dir, "crash.prev")
+        if (!prevCrash.exists()) crashFile.renameTo(prevCrash)
+        if (prevCrash.exists()) {
+            runCatching { prevCrash.readLines() }.getOrDefault(emptyList()).forEach { line ->
                 runCatching { if (!optedOut) queue.add(line, JSONObject(line).getLong("ts")) }
             }
-            crashFile.delete()
+            prevCrash.delete()
         }
         if (optedOut) queue.clear()
+    }
+
+    /** Sends what earlier launches left in the queue. */
+    fun sendBacklog() {
         if (queue.size > 0 && !dryRun) dispatcher.flush()
     }
 
@@ -97,6 +115,7 @@ internal class Tracker(
         } else {
             installId = null
             state.remove(INSTALL_ID)
+            queue.rewrite(::withoutConsent)
         }
         saveState()
     }
@@ -122,14 +141,32 @@ internal class Tracker(
         enqueue(e)
     }
 
+    /**
+     * A handled exception ([fatal]: sent at once). At most [MAX_EXCEPTIONS_PER_MINUTE] per exception type are kept, so
+     * an error in a loop does not flood the queue. Runs on the worker, so building the stack never throws into the app.
+     */
+    fun exception(error: Throwable, fatal: Boolean, ts: Long) {
+        if (optedOut) return
+        val type = error.javaClass.name
+        if (ts / 60_000 != exceptionMinute) {
+            exceptionMinute = ts / 60_000
+            exceptionCounts.clear()
+        }
+        val n = (exceptionCounts[type] ?: 0) + 1
+        exceptionCounts[type] = n
+        if (n > MAX_EXCEPTIONS_PER_MINUTE) return log("dropped a $type: more than $MAX_EXCEPTIONS_PER_MINUTE this minute")
+        track("exception", exceptionFields(error, fatal), ts)
+        if (fatal) flush(force = true)
+    }
+
     /** A screen view: remembers the screen for later events and adds a pending deep link campaign. */
     fun screen(title: String, slug: String, ts: Long) {
         if (optedOut) return
-        val url = clip("app://${ctx.appId}/$slug", MAX_URL)
+        val url = clipBytes("app://${ctx.appId}/$slug", MAX_URL) // the collector counts URL bytes
         screenUrl = url
         val q = campaign
         campaign = null
-        val full = if (q == null || url.length + q.length + 1 > MAX_URL) url else "$url?$q"
+        val full = if (q == null || utf8Size(url) + utf8Size(q) + 1 > MAX_URL) url else "$url?$q"
         track("pageview", JSONObject().put("url", full).put("title", clip(title, MAX_TITLE)), ts)
     }
 
@@ -137,7 +174,7 @@ internal class Tracker(
         campaign = query
     }
 
-    /** Sends queued events; [force] ignores a running backoff. */
+    /** Sends queued events; [force] ignores a running backoff (not a 429's Retry-After). */
     fun flush(force: Boolean) {
         releaseLaunch(null)
         if (!dryRun) dispatcher.flush(force)
@@ -156,7 +193,7 @@ internal class Tracker(
                 lines.append(event(type, fields, launchTs)).append('\n')
             }
             val e = event("exception", exceptionFields(error, fatal = true), clock())
-            if (dryRun) return log("dry run, crash: $e")
+            if (dryRun) return log("dry run, crash: ${forLog(e.toString())}")
             lines.append(e).append('\n')
             writeAtomically(crashFile, lines.toString())
         }
@@ -190,15 +227,15 @@ internal class Tracker(
 
     private fun enqueue(e: JSONObject) {
         val json = e.toString()
-        if (dryRun) return log("dry run: $json")
-        log("queued: $json")
+        if (dryRun) return log("dry run: ${forLog(json)}")
+        log("queued: ${forLog(json)}")
         queue.add(json, e.getLong("ts"))
         if (queue.size >= FLUSH_AT) dispatcher.flush()
     }
 
-    /** Consent revoked after an event was queued: send it without the install id and user id. */
-    private fun prepare(json: String): String {
-        if (installId != null || !json.contains("\"consent\":true")) return json
+    /** A queued event without install id, user id and consent flag, with the per-launch id (consent revoked). */
+    private fun withoutConsent(json: String): String {
+        if (!json.contains("\"consent\":true")) return json
         val e = JSONObject(json)
         e.remove("consent")
         e.remove("uid")
@@ -216,6 +253,8 @@ internal class Tracker(
     companion object {
         /** Queued events are sent as soon as this many are waiting (and every 30 s, see [Adnek]). */
         const val FLUSH_AT = 20
+
+        const val MAX_EXCEPTIONS_PER_MINUTE = 5
 
         private const val VERSION = "version"
         private const val OPT_OUT = "optout"

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Crashes are captured from `init` on, also while the backlog of earlier launches is being sent.
+- Withdrawing consent rewrites the queue file at once (no install id, user id or consent flag left on disk);
+  opting out stops a send in progress after its current request.
+- Runs in the app's main process only; calls in other processes do nothing.
+- `429`: `flush()` no longer skips the server's `Retry-After`, which counts as at least 1 second.
+- At most 5 exceptions per class and minute; `trackException` builds the report on the worker thread.
+- A full queue drops its oldest 10 % at once; sent events leave the file once per send run, not per batch.
+- URL limits count UTF-8 bytes like the collector; the debug log masks the user id.
+- Publishing: POM developers and SCM, javadoc jar, optional signing, `-Pversion` / `VERSION` override.
+
 ## 0.1.0
 
 First release (wire protocol v1).

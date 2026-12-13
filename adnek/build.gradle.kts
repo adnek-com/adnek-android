@@ -1,10 +1,14 @@
 plugins {
     alias(libs.plugins.android.library)
     `maven-publish`
+    signing
 }
 
 group = property("GROUP") as String
-version = property("VERSION_NAME") as String
+// `-Pversion=1.2.3` (JitPack passes the tag this way) or VERSION overrides gradle.properties.
+version = findProperty("version")?.toString()?.takeIf { it != "unspecified" }
+    ?: System.getenv("VERSION")?.takeIf { it.isNotBlank() }
+    ?: property("VERSION_NAME") as String
 
 android {
     namespace = "com.adnek"
@@ -20,7 +24,8 @@ android {
     }
 
     testOptions {
-        unitTests.all { it.systemProperty("adnek.version", version.toString()) }
+        unitTests.all { it.systemProperty("adnek.version", property("VERSION_NAME") as String) }
+        unitTests.isReturnDefaultValues = true // lets lifecycle tests create an Activity; core tests use no Android API
     }
 
     lint {
@@ -31,7 +36,10 @@ android {
     }
 
     publishing {
-        singleVariant("release") { withSourcesJar() }
+        singleVariant("release") {
+            withSourcesJar()
+            withJavadocJar()
+        }
     }
 }
 
@@ -59,8 +67,36 @@ publishing {
                         url = "https://opensource.org/licenses/MIT"
                     }
                 }
-                scm { url = "https://github.com/adnek-com/adnek-android" }
+                developers {
+                    developer {
+                        id = "adnek"
+                        name = "adnek contributors"
+                        url = "https://github.com/adnek-com"
+                    }
+                }
+                scm {
+                    url = "https://github.com/adnek-com/adnek-android"
+                    connection = "scm:git:https://github.com/adnek-com/adnek-android.git"
+                    developerConnection = "scm:git:ssh://git@github.com/adnek-com/adnek-android.git"
+                }
             }
         }
+    }
+    repositories {
+        // A local Maven layout for the Central Portal upload (see CONTRIBUTING.md, "Releasing").
+        maven {
+            name = "staging"
+            url = uri(layout.buildDirectory.dir("staging"))
+        }
+    }
+}
+
+// Signs only when a key is configured (ORG_GRADLE_PROJECT_signingKey / -PsigningKey, ASCII-armoured), so builds
+// without keys (CI, JitPack, contributors) still publish unsigned to Maven Local.
+val signingKey = providers.gradleProperty("signingKey").orNull
+if (signingKey != null) {
+    signing {
+        useInMemoryPgpKeys(signingKey, providers.gradleProperty("signingPassword").orNull)
+        sign(publishing.publications["release"])
     }
 }

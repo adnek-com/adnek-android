@@ -12,9 +12,10 @@ class DispatcherTest {
     private val clock = FakeClock()
     private val queue = EventQueue(File(tempDir(), "queue"))
     private val retries = mutableListOf<Long>()
+    private var stopped = false
 
     private fun dispatcher(t: FakeTransport, random: Random = Random(1)) =
-        Dispatcher(queue, t, { it }, { retries += it }, {}, clock, random)
+        Dispatcher(queue, t, { stopped }, { retries += it }, {}, clock, random)
 
     private fun fill(n: Int) = (0 until n).forEach { queue.add(event(it, clock.now), clock.now) }
     private fun queued() = queue.entries.map { JSONObject(it.json).getInt("n") }
@@ -118,10 +119,48 @@ class DispatcherTest {
         assertNull(Dispatcher.invalid(null, 2))
     }
 
-    @Test fun prepareIsAppliedToEveryEvent() {
-        fill(2)
+    @Test fun forceDoesNotBypassRetryAfterButABackoff() {
+        fill(1)
+        val t = FakeTransport(Response(429, retryAfter = "60"), Response(503))
+        val d = dispatcher(t)
+        d.flush()
+        d.flush(force = true) // rate limited: no request
+        assertEquals(1, t.bodies.size)
+        clock.now += 60_000
+        d.flush(force = true) // 503: backoff
+        d.flush(force = true) // a backoff gives way to force
+        assertEquals(3, t.bodies.size)
+        assertEquals(0, queue.size)
+    }
+
+    @Test fun retryAfterZeroWaitsAtLeastOneSecond() {
+        fill(1)
+        val t = FakeTransport(Response(429, retryAfter = "0"))
+        val d = dispatcher(t)
+        d.flush()
+        d.flush(force = true)
+        assertEquals(listOf(1_000L), retries)
+        assertEquals(1, t.bodies.size)
+    }
+
+    @Test fun stopsBetweenBatchesWhenStopped() {
+        fill(120)
         val t = FakeTransport()
-        Dispatcher(queue, t, { it.replace("\"pad\":\"\"", "\"pad\":\"p\"") }, {}, {}, clock).flush()
-        assertEquals(listOf("p", "p"), t.events(0).map { it.getString("pad") })
+        t.onPost = { stopped = true } // opt-out while the first request is in flight
+        dispatcher(t).flush()
+        assertEquals(1, t.bodies.size)
+        assertEquals(70, queue.size)
+    }
+
+    @Test fun sentEventsLeaveTheFileOncePerRun() {
+        val file = File(tempDir(), "queue")
+        val q = EventQueue(file)
+        (0 until 120).forEach { q.add(event(it, clock.now), clock.now) }
+        val linesSeen = mutableListOf<Int>()
+        val t = FakeTransport()
+        t.onPost = { linesSeen += file.readLines().size }
+        Dispatcher(q, t, { false }, {}, {}, clock).flush()
+        assertEquals(listOf(120, 120, 120), linesSeen) // not rewritten per batch
+        assertEquals(0, EventQueue(file).size) // but at the end of the run
     }
 }
