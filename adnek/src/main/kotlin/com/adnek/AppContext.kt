@@ -3,7 +3,7 @@ package com.adnek
 import org.json.JSONObject
 
 /** Version of this SDK (kept equal to VERSION_NAME in gradle.properties by a test). */
-internal const val SDK_VERSION = "0.1.0"
+internal const val SDK_VERSION = "0.1.1"
 
 /**
  * What the SDK reports about the app and the device: no identifiers, nothing that fingerprints a device beyond what
@@ -36,7 +36,7 @@ internal class AppContext(
     }
 
     /**
-     * `adnek-android/0.1.0 (Android 15; Pixel 8) com.example.app/1.2.0`, printable ASCII only. The collector's bot
+     * `adnek-android/0.1.1 (Android 15; Pixel 8) com.example.app/1.2.0`, printable ASCII only. The collector's bot
      * filter never drops agents starting with `adnek-`.
      */
     val userAgent: String

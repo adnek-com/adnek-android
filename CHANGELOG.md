@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (unreleased)
+## 0.1.1 (2026-12-14)
 
 - `Adnek.hasConsent` and `Adnek.isOptedOut` (Java: `hasConsent()`, `isOptedOut()`), like in the other adnek SDKs.
 - The queue is sent when the network comes back (like iOS), ignoring a running backoff; the SDK now declares
