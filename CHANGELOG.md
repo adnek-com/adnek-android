@@ -7,6 +7,9 @@
 - `setDimension(key, value)`: a custom dimension added as a prop to every later event (`null` removes it).
 - `webViewUrl(url)`: the URL with the consented visitor id (`adnek_xd`), so a web page in a WebView continues the
   visitor.
+- Every event carries the network type in `app.network_type` (`wifi`, `cellular`, `ethernet`, `other`, `offline`),
+  read from `ConnectivityManager` when the event is queued (reported by adnek with its `network_type` dimension;
+  older servers ignore it).
 
 ## 0.1.0
 

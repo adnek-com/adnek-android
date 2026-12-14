@@ -25,6 +25,8 @@ internal class Tracker(
     private val log: (String) -> Unit,
     private val dryRun: Boolean = false,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The connection now (`wifi`, `cellular`, `ethernet`, `other`, `offline`), "" if unknown; read per event. */
+    private val networkType: () -> String = { "" },
 ) {
     private val dir by lazy(dirOf) // resolving it may touch the disk; first used by start() on the worker
     private val stateFile get() = File(dir, "state")
@@ -238,7 +240,7 @@ internal class Tracker(
             .put("eid", UUID.randomUUID().toString()) // kept with the queued event: a retry sends the same id
             .put("vid", visitorId)
         if (consent) e.put("consent", true).put("uid", userId)
-        e.put("app", ctx.app())
+        e.put("app", ctx.app().apply { networkType().takeIf { it.isNotEmpty() }?.let { put("network_type", it) } })
         if (ctx.screen.isNotEmpty()) e.put("screen", ctx.screen)
         if (ctx.lang.isNotEmpty()) e.put("lang", ctx.lang)
         return e

@@ -225,7 +225,8 @@ Files ending in `.tmp` or `.prev` are short-lived copies made while one of these
 ### What is sent with every event
 
 App version and build, platform (`android`), OS version, device model (`Build.MODEL`), device type (mobile, tablet,
-tv), screen size in dp, locale, SDK version, the client time (`ts`), a random event id (`eid`), the visitor id
+tv), screen size in dp, locale, network type (wifi, cellular, ethernet, other or offline, read when the event is
+queued), SDK version, the client time (`ts`), a random event id (`eid`), the visitor id
 described above, and the user agent `adnek-android/0.1.0 (Android 15; Pixel 8) com.example.shop/2.4.1`. The
 server sees the IP address as with any request and anonymises it; it is never stored raw.
 

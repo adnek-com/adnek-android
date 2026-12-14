@@ -67,6 +67,18 @@ class TrackerTest {
         assertFalse(a.has("sent"))
     }
 
+    @Test fun everyEventCarriesTheNetworkTypeOfItsTime() {
+        var network = "wifi"
+        val t = Tracker(7, AppContext("com.example.shop"), { dir }, transport, {}, {}, clock = clock, networkType = { network })
+            .also { it.start(); it.sendBacklog() }
+        t.event("a")
+        network = "offline"
+        t.event("b")
+        network = ""
+        t.event("c")
+        assertEquals(listOf("wifi", "wifi", "offline", null), t.queued().map { it.getJSONObject("app").optString("network_type").ifEmpty { null } })
+    }
+
     @Test fun withoutConsentTheVisitorIdIsPerLaunchAndNotStored() {
         val first = tracker()
         first.event("a")

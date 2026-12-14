@@ -80,14 +80,30 @@ public object Adnek {
             retry = executor.schedule(safely { tracker?.flush(force = true) }, delay, TimeUnit.MILLISECONDS)
         }
         val dir = { File(app.noBackupFilesDir, "adnek") }
-        begin(Tracker(config.siteId, ctx, dir, HttpTransport(url, ctx.userAgent), scheduleRetry, log, config.dryRun), executor, config.captureCrashes)
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val t = Tracker(config.siteId, ctx, dir, HttpTransport(url, ctx.userAgent), scheduleRetry, log, config.dryRun, networkType = { networkType(cm) })
+        begin(t, executor, config.captureCrashes)
         executor.scheduleWithFixedDelay(safely { tracker?.flush(force = false) }, FLUSH_INTERVAL_S, FLUSH_INTERVAL_S, TimeUnit.SECONDS)
         (app as? Application)?.registerActivityLifecycleCallbacks(Lifecycle(config.trackActivities))
         // Some devices throw (SecurityException on Android 11, too many callbacks): then only the timer sends.
         runCatching {
             val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-            app.getSystemService(ConnectivityManager::class.java)?.registerNetworkCallback(request, NetworkWatch())
+            cm?.registerNetworkCallback(request, NetworkWatch())
         }
+    }
+
+    /** The default network's transport: `wifi`, `cellular`, `ethernet`, `other` or `offline`; "" if unreadable. */
+    internal fun networkType(cm: ConnectivityManager?): String {
+        cm ?: return ""
+        return runCatching {
+            val caps = cm.activeNetwork?.let(cm::getNetworkCapabilities) ?: return@runCatching "offline"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                else -> "other"
+            }
+        }.getOrDefault("")
     }
 
     /**
