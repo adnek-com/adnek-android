@@ -100,9 +100,12 @@ internal class Tracker(
         if (optedOut) queue.clear()
     }
 
-    /** Sends what earlier launches left in the queue. */
-    fun sendBacklog() {
-        if (queue.size > 0 && !dryRun) dispatcher.flush()
+    /**
+     * Sends what is queued (what earlier launches left, or after a reconnect with [force]); unlike [flush] the install
+     * or update event keeps waiting for the first event.
+     */
+    fun sendBacklog(force: Boolean = false) {
+        if (queue.size > 0 && !dryRun) dispatcher.flush(force)
     }
 
     // --- privacy ---

@@ -6,6 +6,10 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -79,6 +83,11 @@ public object Adnek {
         begin(Tracker(config.siteId, ctx, dir, HttpTransport(url, ctx.userAgent), scheduleRetry, log, config.dryRun), executor, config.captureCrashes)
         executor.scheduleWithFixedDelay(safely { tracker?.flush(force = false) }, FLUSH_INTERVAL_S, FLUSH_INTERVAL_S, TimeUnit.SECONDS)
         (app as? Application)?.registerActivityLifecycleCallbacks(Lifecycle(config.trackActivities))
+        // Some devices throw (SecurityException on Android 11, too many callbacks): then only the timer sends.
+        runCatching {
+            val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+            app.getSystemService(ConnectivityManager::class.java)?.registerNetworkCallback(request, NetworkWatch())
+        }
     }
 
     /**
@@ -386,6 +395,27 @@ public object Adnek {
             screen = screen,
             lang = clip(Locale.getDefault().toLanguageTag(), 35),
         )
+    }
+
+    /**
+     * Sends the queue, ignoring a running backoff, when the device gets a network after it had none (also once when
+     * registered while online: a no-op behind the backlog send).
+     */
+    internal class NetworkWatch : ConnectivityManager.NetworkCallback() {
+        private val up = HashSet<Any>()
+
+        override fun onAvailable(network: Network) = changed(network, available = true)
+
+        override fun onLost(network: Network) = changed(network, available = false)
+
+        @Synchronized
+        fun changed(network: Any, available: Boolean) {
+            if (!available) {
+                up -= network
+            } else if (up.add(network) && up.size == 1) {
+                post { it.sendBacklog(force = true) }
+            }
+        }
     }
 
     /** Flushes when the app goes to the background; optionally tracks activities as screens. */

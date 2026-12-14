@@ -62,8 +62,9 @@ throws `IllegalArgumentException` otherwise. Debuggable builds may use `http://l
 `http://10.0.2.2` (emulator). Crash capture is on by default (`captureCrashes = false` turns it off).
 
 Every call returns at once; the work happens on one background thread. Events are queued on the device and sent in
-batches: every 30 seconds, as soon as 20 are waiting, and when the app goes to the background. Each request carries
-the device time at sending (`sent`), so adnek corrects event times of devices whose clock is wrong.
+batches: every 30 seconds, as soon as 20 are waiting, when the network comes back and when the app goes to the
+background. Each request carries the device time at sending (`sent`), so adnek corrects event times of devices whose
+clock is wrong.
 
 **Multi-process apps.** The SDK runs in the app's main process only. In other processes (components with
 `android:process`) `init` and all other calls do nothing (with `debug = true` this is logged), because the processes

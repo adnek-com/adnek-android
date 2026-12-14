@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (unreleased)
+
+- The queue is sent when the network comes back (like iOS), ignoring a running backoff; the SDK now declares
+  `ACCESS_NETWORK_STATE`.
+
 ## 0.1.0
 
 First release (wire protocol v1).
