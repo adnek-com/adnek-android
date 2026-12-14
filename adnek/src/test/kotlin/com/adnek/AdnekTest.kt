@@ -106,6 +106,32 @@ class AdnekTest {
         assertFalse(last().has("uid"))
     }
 
+
+    @Test fun dimensionsGoWithEveryLaterEventUntilCleared() {
+        Adnek.setDimension("plan", " pro ")
+        Adnek.setDimension("bad key", "x")
+        Adnek.trackScreen("Home")
+        assertEquals("pro", last().getJSONObject("props").getString("plan"))
+        Adnek.trackEvent("signup", props = mapOf("plan" to "trial", "step" to 2))
+        assertEquals("""{"plan":"trial","step":"2"}""", sortJson(last().getJSONObject("props").toString())) // own props win
+        Adnek.trackEvent("many", props = (1..30).associate { "k$it" to it })
+        assertFalse(last().getJSONObject("props").has("plan")) // at most 30 props
+        Adnek.setDimension("plan", null)
+        Adnek.trackEvent("after")
+        assertFalse(last().has("props"))
+        assertEquals(1, warnings.size)
+    }
+
+    @Test fun webViewUrlCarriesTheConsentedIdOnly() {
+        assertEquals("https://shop.example/a?x=1#top", Adnek.webViewUrl("https://shop.example/a?x=1&adnek_xd=old#top"))
+        Adnek.setConsent(true)
+        val url = Adnek.webViewUrl("https://shop.example/a?x=1#top")
+        assertTrue(url, Regex("^https://shop\\.example/a\\?x=1&adnek_xd=${tracker.visitorId}\\.[0-9a-z]+#top$").matches(url))
+        assertEquals("mailto:a@example.com", Adnek.webViewUrl("mailto:a@example.com"))
+        Adnek.setOptOut(true)
+        assertEquals("https://shop.example/", Adnek.webViewUrl("https://shop.example/"))
+    }
+
     @Test fun callsBeforeInitAreDroppedWithAWarning() {
         Adnek.install(null, null)
         Adnek.trackEvent("x")

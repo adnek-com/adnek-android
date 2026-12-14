@@ -45,6 +45,9 @@ internal class Tracker(
 
     @Volatile private var userId: String? = null
 
+    /** Props added to every event ([Adnek.setDimension]); replaced, never mutated, so [persistCrash] reads it safely. */
+    @Volatile private var dimensions: Map<String, String> = emptyMap()
+
     @Volatile private var screenUrl = "app://${ctx.appId}/"
 
     private var campaign: String? = null // query of the last deep link, for the next screen view
@@ -134,6 +137,13 @@ internal class Tracker(
         userId = id
     }
 
+    fun setDimension(key: String, value: String?) {
+        dimensions = LinkedHashMap(dimensions).apply { if (value == null) remove(key) else put(key, value) }
+    }
+
+    /** [url] with the install id as `adnek_xd` (consent only, see [Adnek.webViewUrl]); any thread. */
+    fun webViewUrl(url: String, now: Long): String = crossDomainUrl(url, installId.takeUnless { optedOut }, now)
+
     // --- tracking ---
 
     /** Queues an event of [type] with [fields] (null values are left out), happened at [ts]. */
@@ -218,6 +228,12 @@ internal class Tracker(
             .put("type", type)
             .put("url", screenUrl)
         fields.keys().forEach { e.put(it, fields.get(it)) }
+        val dims = dimensions
+        if (dims.isNotEmpty()) {
+            val props = JSONObject(fields.optJSONObject("props")?.toString() ?: "{}") // a copy: fields may be reused
+            for ((k, v) in dims) if (props.length() < MAX_PROPS && !props.has(k)) props.put(k, v)
+            e.put("props", props)
+        }
         e.put("ts", ts)
             .put("eid", UUID.randomUUID().toString()) // kept with the queued event: a retry sends the same id
             .put("vid", visitorId)

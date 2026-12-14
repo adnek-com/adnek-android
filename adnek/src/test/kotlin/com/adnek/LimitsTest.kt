@@ -27,6 +27,14 @@ class LimitsTest {
         assertNull(cleanProps(mapOf("bad key" to 1)))
     }
 
+    @Test fun crossDomainUrl() {
+        val now = 1_800_000_000_000L // 1800000000 s = "tro8w0" in base 36
+        assertEquals("https://a.example/p?adnek_xd=0123456789abcdef.tro8w0", crossDomainUrl("https://a.example/p", "0123456789abcdef", now))
+        assertEquals("http://a.example/?q=1&adnek_xd=0123456789abcdef.tro8w0#f", crossDomainUrl("http://a.example/?adnek_xd=x.1&q=1#f", "0123456789abcdef", now))
+        assertEquals("https://a.example/p#f", crossDomainUrl("https://a.example/p?adnek_xd=x.1#f", null, now))
+        assertEquals("app://x/y", crossDomainUrl("app://x/y", "0123456789abcdef", now))
+    }
+
     @Test fun slugPath() {
         assertEquals("order-history", slugPath("Order History"))
         assertEquals("products/detail", slugPath("/Products/Detail/"))

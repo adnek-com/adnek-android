@@ -64,6 +64,22 @@ internal fun cleanProps(props: Map<String, Any?>?): Map<String, String>? {
     return out.ifEmpty { null }
 }
 
+internal fun isPropKey(key: String): Boolean = propKey.matches(key)
+
+/**
+ * [url] without an `adnek_xd` query parameter and, with [vid], with `adnek_xd=<vid>.<unix seconds in base 36>`: the
+ * web tracker's cross-domain hand-off, which it accepts for 2 minutes. A URL that is not http(s) comes back as is.
+ */
+internal fun crossDomainUrl(url: String, vid: String?, nowMs: Long): String {
+    val scheme = url.substringBefore(':', "").lowercase(Locale.ROOT)
+    if (scheme != "http" && scheme != "https") return url
+    val base = url.substringBefore('#')
+    val fragment = url.substring(base.length)
+    val params = base.substringAfter('?', "").split('&').filter { it.isNotEmpty() && it.substringBefore('=') != "adnek_xd" }
+    val all = if (vid == null) params else params + "adnek_xd=$vid.${(nowMs / 1000).toString(36)}"
+    return base.substringBefore('?') + (if (all.isEmpty()) "" else "?" + all.joinToString("&")) + fragment
+}
+
 /**
  * A screen path from a screen name or path: lower case, segments separated by `/`, characters other than letters,
  * digits, `.`, `_` and `-` become `-`. `"/Products/Detail"` → `products/detail`, `"Order History"` → `order-history`.

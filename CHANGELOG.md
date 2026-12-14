@@ -4,6 +4,9 @@
 
 - The queue is sent when the network comes back (like iOS), ignoring a running backoff; the SDK now declares
   `ACCESS_NETWORK_STATE`.
+- `setDimension(key, value)`: a custom dimension added as a prop to every later event (`null` removes it).
+- `webViewUrl(url)`: the URL with the consented visitor id (`adnek_xd`), so a web page in a WebView continues the
+  visitor.
 
 ## 0.1.0
 

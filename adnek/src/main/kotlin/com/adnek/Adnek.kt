@@ -133,6 +133,30 @@ public object Adnek {
         post { it.setUserId(id) }
     }
 
+    /**
+     * A custom dimension: every event queued after this call carries the prop [key] = [value] (at most 256
+     * characters) until it is set again, or removed with `null`. Name the key in adnek under Settings › Custom
+     * dimensions: scope *action* reports each event's value, scope *visit* the visit's first value. [key]:
+     * `[A-Za-z0-9_.-]{1,64}`. Held in memory only; an event's own props win over a dimension with the same key, and
+     * an event carries at most 30 props.
+     */
+    @JvmStatic
+    public fun setDimension(key: String, value: String?) {
+        if (!isPropKey(key)) return warn("setDimension needs a key of 1-64 letters, digits, _ . or -")
+        val v = value?.trim()?.ifEmpty { null }?.let { clip(it, MAX_PROP_VALUE) }
+        post { it.setDimension(key, v) }
+    }
+
+    /**
+     * [url] for a web page in a WebView, with the app's visitor id in the parameter `adnek_xd`, so the page's adnek
+     * tracker continues this visitor (the web tracker's cross-domain hand-off). Only with [setConsent]: otherwise,
+     * after [setOptOut], before [init] has read its state, or for a URL that is not http(s), [url] comes back without
+     * the parameter. The id is valid for 2 minutes, so call this right before loading the page; the page needs
+     * `data-cross-domain` and the visitor's consent there too.
+     */
+    @JvmStatic
+    public fun webViewUrl(url: String): String = tracker?.webViewUrl(url, clock()) ?: url
+
     // --- tracking ---
 
     /**
