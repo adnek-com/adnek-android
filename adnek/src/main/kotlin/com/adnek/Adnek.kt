@@ -126,7 +126,10 @@ public object Adnek {
      * user id and the consent flag and carry the per-launch id instead.
      */
     @JvmStatic
-    public fun setConsent(granted: Boolean): Unit = post { it.setConsent(granted) }
+    public fun setConsent(granted: Boolean) {
+        tracker?.consentChoice = granted
+        post { it.setConsent(granted) }
+    }
 
     /**
      * `true` stops tracking and deletes queued events; persisted until called with `false`. Takes effect at once: a
@@ -134,9 +137,22 @@ public object Adnek {
      */
     @JvmStatic
     public fun setOptOut(optOut: Boolean) {
+        tracker?.optOutChoice = optOut
         if (optOut) tracker?.optedOut = true // not behind a running send on the worker
         post { it.setOptOut(optOut) }
     }
+
+    /**
+     * Whether the user consented ([setConsent]; a stored install id is used); `false` before [init]. Reflects a
+     * [setConsent] at once; right after [init] it waits until the stored state is read (milliseconds, at most 1 s).
+     */
+    @JvmStatic
+    @get:JvmName("hasConsent")
+    public val hasConsent: Boolean get() = tracker?.consentNow() ?: false
+
+    /** Whether the user opted out ([setOptOut]; persisted); `false` before [init]. Like [hasConsent]. */
+    @JvmStatic
+    public val isOptedOut: Boolean get() = tracker?.optOutNow() ?: false
 
     /**
      * The signed-in user's id (at most 200 characters), `null` after sign-out. Sent only with consent: then it is in the

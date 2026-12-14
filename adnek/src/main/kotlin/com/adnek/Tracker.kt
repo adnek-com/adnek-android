@@ -5,6 +5,8 @@ import java.io.File
 import java.security.SecureRandom
 import java.util.Properties
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The SDK's state and event building, free of Android APIs. Every method except [persistCrash] runs on the SDK's
@@ -68,6 +70,18 @@ internal class Tracker(
 
     val hasConsent: Boolean get() = installId != null
 
+    /** This launch's latest [Adnek.setConsent] and [Adnek.setOptOut], set on the calling thread for the getters. */
+    @Volatile var consentChoice: Boolean? = null
+    @Volatile var optOutChoice: Boolean? = null
+
+    private val started = CountDownLatch(1)
+
+    /** [Adnek.hasConsent] on any thread: this launch's choice, else the stored state once [start] has read it. */
+    fun consentNow(): Boolean = consentChoice ?: started.await(1, TimeUnit.SECONDS).let { hasConsent }
+
+    /** [Adnek.isOptedOut] on any thread, like [consentNow]. */
+    fun optOutNow(): Boolean = optOutChoice ?: started.await(1, TimeUnit.SECONDS).let { optedOut }
+
     /** The visitor id sent now: the install id with consent, else the per-launch id. */
     val visitorId: String get() = installId ?: launchVid
 
@@ -75,8 +89,10 @@ internal class Tracker(
      * Loads the queue and the stored state, detects an install or update, and queues a crash of the previous launch.
      * Sends nothing: [sendBacklog] is a task of its own.
      */
-    fun start() {
-        queue = EventQueue(File(dir, "queue"))
+    fun start() = try { load() } finally { started.countDown() }
+
+    private fun load() {
+        queue =EventQueue(File(dir, "queue"))
         runCatching { stateFile.inputStream().use(state::load) }
         optedOut = state.getProperty(OPT_OUT) == "true"
         installId = state.getProperty(INSTALL_ID)

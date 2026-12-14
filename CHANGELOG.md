@@ -2,6 +2,7 @@
 
 ## 0.1.1 (unreleased)
 
+- `Adnek.hasConsent` and `Adnek.isOptedOut` (Java: `hasConsent()`, `isOptedOut()`), like in the other adnek SDKs.
 - The queue is sent when the network comes back (like iOS), ignoring a running backoff; the SDK now declares
   `ACCESS_NETWORK_STATE`.
 - `setDimension(key, value)`: a custom dimension added as a prop to every later event (`null` removes it).

@@ -202,10 +202,12 @@ Adnek.setConsent(true)            // user agreed: a random install id is stored 
 Adnek.setConsent(false)           // withdrawn: the id is deleted and the queue rewritten at once (see below)
 Adnek.setOptOut(true)             // at once: nothing more is tracked or sent, the queue is deleted; persisted
 Adnek.setUserId("customer-4711")  // only sent with consent; adnek stores a keyed hash, never the id
+Adnek.hasConsent                  // the current choices, e.g. to show your consent dialog only once
+Adnek.isOptedOut                  // (Java: Adnek.hasConsent(), Adnek.isOptedOut())
 ```
 
-Platform note: unlike the iOS, Flutter and React Native SDKs, this SDK has no getter for the consent or opt-out
-state yet; keep your own flag.
+Both getters reflect a call at once. Right after `init` they wait until the stored state is read (a few
+milliseconds, at most a second); before `init` they return `false`.
 
 Call `setUserId` after sign-in (and at app start when signed in) and `setUserId(null)` after sign-out. Without consent
 it is held in memory only; with consent it is part of the queued events until they are sent. When consent is

@@ -132,6 +132,34 @@ class AdnekTest {
         assertEquals("https://shop.example/", Adnek.webViewUrl("https://shop.example/"))
     }
 
+    @Test fun consentAndOptOutGetters() {
+        assertFalse(Adnek.hasConsent)
+        assertFalse(Adnek.isOptedOut)
+        Adnek.install(tracker) {} // the worker has not applied the calls yet: the getters still see them
+        Adnek.setConsent(true)
+        Adnek.setOptOut(true)
+        assertTrue(Adnek.hasConsent)
+        assertTrue(Adnek.isOptedOut)
+        Adnek.setOptOut(false)
+        assertFalse(Adnek.isOptedOut)
+
+        val dir = tempDir()
+        Tracker(1, AppContext("com.example.shop", version = "1.0"), { dir }, FakeTransport(), {}, {}).run {
+            start()
+            setConsent(true)
+            setOptOut(true)
+        }
+        val next = Tracker(1, AppContext("com.example.shop", version = "1.0"), { dir }, FakeTransport(), {}, {})
+        Adnek.install(next) { it.run() }
+        Thread { Thread.sleep(100); next.start() }.start() // right after init the getters wait for the stored state
+        assertTrue(Adnek.hasConsent)
+        assertTrue(Adnek.isOptedOut)
+
+        Adnek.install(null, null)
+        assertFalse(Adnek.hasConsent)
+        assertFalse(Adnek.isOptedOut)
+    }
+
     @Test fun callsBeforeInitAreDroppedWithAWarning() {
         Adnek.install(null, null)
         Adnek.trackEvent("x")
