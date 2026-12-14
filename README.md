@@ -204,6 +204,9 @@ Adnek.setOptOut(true)             // at once: nothing more is tracked or sent, t
 Adnek.setUserId("customer-4711")  // only sent with consent; adnek stores a keyed hash, never the id
 ```
 
+Platform note: unlike the iOS, Flutter and React Native SDKs, this SDK has no getter for the consent or opt-out
+state yet; keep your own flag.
+
 Call `setUserId` after sign-in (and at app start when signed in) and `setUserId(null)` after sign-out. Without consent
 it is held in memory only; with consent it is part of the queued events until they are sent. When consent is
 withdrawn, the queue file is rewritten right away: queued events lose the install id, the user id and the consent
