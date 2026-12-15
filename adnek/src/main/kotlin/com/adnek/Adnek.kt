@@ -83,6 +83,9 @@ public object Adnek {
         val cm = app.getSystemService(ConnectivityManager::class.java)
         val t = Tracker(config.siteId, ctx, dir, HttpTransport(url, ctx.userAgent), scheduleRetry, log, config.dryRun, networkType = { networkType(cm) })
         begin(t, executor, config.captureCrashes)
+        // After start (same worker): on the first launch the install event gets the Play install referrer, if the app
+        // ships the Install Referrer library (PlayReferrer).
+        executor.execute(safely { if (t.firstLaunch) PlayReferrer.read(app) { ref -> post { it.installReferrer(ref) } } })
         executor.scheduleWithFixedDelay(safely { tracker?.flush(force = false) }, FLUSH_INTERVAL_S, FLUSH_INTERVAL_S, TimeUnit.SECONDS)
         (app as? Application)?.registerActivityLifecycleCallbacks(Lifecycle(config.trackActivities))
         // Some devices throw (SecurityException on Android 11, too many callbacks): then only the timer sends.

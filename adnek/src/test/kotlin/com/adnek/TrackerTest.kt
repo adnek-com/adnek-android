@@ -38,6 +38,31 @@ class TrackerTest {
         assertEquals("app://com.example.shop/checkout/payment", t.queued()[3].getString("url")) // events: last screen
     }
 
+    @Test fun installReferrerCampaignGoesWithTheInstallOnly() {
+        val t = tracker()
+        assertTrue(t.firstLaunch)
+        t.installReferrer("utm_source=news&gclid=abc&utm_medium=email")
+        t.screen("Home", "home", clock.now)
+        val (install, screen) = t.queued()
+        assertEquals("utm_source=news&utm_medium=email", install.getJSONObject("props").getString("install_referrer"))
+        assertFalse(screen.has("props"))
+        t.flush(force = true)
+        assertFalse(tracker().firstLaunch) // read once: later launches are no install
+    }
+
+    @Test fun installReferrerAfterTheInstallWasQueuedRewritesTheQueue() {
+        val t = tracker()
+        t.setDimension("plan", "pro")
+        t.event("first")
+        t.installReferrer("utm_campaign=spring")
+        t.installReferrer(null) // no referrer (not from Play, library missing): nothing changes
+        t.installReferrer("gclid=abc") // no campaign parameters: nothing to send
+        val (install, first) = t.queued()
+        assertEquals("utm_campaign=spring", install.getJSONObject("props").getString("install_referrer"))
+        assertEquals("pro", install.getJSONObject("props").getString("plan"))
+        assertFalse(first.getJSONObject("props").has("install_referrer"))
+    }
+
     @Test fun updateCarriesThePreviousVersionAndSameVersionSendsNothing() {
         tracker("1.0").flush(force = true)
         transport = FakeTransport()

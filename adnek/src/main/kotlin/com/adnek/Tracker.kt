@@ -68,6 +68,10 @@ internal class Tracker(
     @Volatile private var launch: Pair<String, JSONObject>? = null
     private var launchTs = 0L
 
+    /** This launch is the first after an install: [Adnek] reads the Play install referrer once ([installReferrer]). */
+    var firstLaunch = false
+        private set
+
     val hasConsent: Boolean get() = installId != null
 
     /** This launch's latest [Adnek.setConsent] and [Adnek.setOptOut], set on the calling thread for the getters. */
@@ -99,6 +103,7 @@ internal class Tracker(
 
         val prev = state.getProperty(VERSION)
         launchTs = clock()
+        firstLaunch = prev == null
         launch = when (prev) {
             null -> "app_install" to JSONObject()
             ctx.version -> null
@@ -205,6 +210,27 @@ internal class Tracker(
         campaign = query
     }
 
+    /**
+     * The Play install referrer of this install: its campaign parameters go out with the `app_install` event as
+     * `props.install_referrer`, from which adnek takes the install's campaign. The install event usually still waits
+     * for the first event; if it is already queued, the queue is rewritten. Once sent, it is too late (the referrer
+     * then arrived after the first send, which takes 30 seconds or 20 events).
+     */
+    fun installReferrer(referrer: String?) {
+        val q = referrer?.let { campaignQuery("?$it") }?.let { clip(it, MAX_PROP_VALUE) } ?: return
+        if (optedOut) return
+        val pending = launch
+        if (pending != null && pending.first == "app_install") {
+            launch = pending.first to pending.second.put("props", JSONObject().put(INSTALL_REFERRER, q))
+            return
+        }
+        queue.rewrite { json ->
+            if (!json.contains("\"type\":\"app_install\"")) return@rewrite json
+            val e = JSONObject(json)
+            e.put("props", (e.optJSONObject("props") ?: JSONObject()).put(INSTALL_REFERRER, q)).toString()
+        }
+    }
+
     /** Sends queued events; [force] ignores a running backoff (not a 429's Retry-After). */
     fun flush(force: Boolean) {
         releaseLaunch(null)
@@ -296,6 +322,7 @@ internal class Tracker(
         private const val VERSION = "version"
         private const val OPT_OUT = "optout"
         private const val INSTALL_ID = "vid"
+        private const val INSTALL_REFERRER = "install_referrer"
         private val secure = SecureRandom()
 
         /** 16 lowercase hex characters, cryptographically random. */

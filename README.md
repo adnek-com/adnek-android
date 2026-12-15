@@ -167,6 +167,25 @@ version). Both go out with the first event of the launch and take its screen, so
 for the link's campaign. Adding the SDK to an app that is already installed counts that first launch as an install.
 The SDK's files are excluded from backups, so a restored app counts as a new install.
 
+**Play install referrer (Android only).** To attribute installs from Google Play to their campaign, add Google's
+Install Referrer library to your app; the SDK uses it when it is there and works as before without it:
+
+```kotlin
+// app/build.gradle.kts
+dependencies {
+    implementation("com.android.installreferrer:installreferrer:2.2")
+}
+```
+
+On the first launch after an install the SDK reads the referrer once and sends its campaign parameters (`utm_*`,
+`mtm_*`, `pk_*`; nothing else, e.g. no `gclid`) with `app_install` as `props.install_referrer`. adnek gives the
+install, and the visit it starts, that campaign unless the first screen came from a deep link with a campaign of its
+own. Play's value for installs without a campaign link (`utm_source=google-play&utm_medium=organic`) counts as no
+campaign. Links: `https://play.google.com/store/apps/details?id=<package>&referrer=utm_source%3Dnewsletter%26utm_campaign%3Dspring`.
+The referrer must arrive before the install event is sent (usually well under a second; sending waits 30 seconds or
+20 events). Only Android has this: iOS has no install referrer, and the Flutter and React Native SDKs need a native
+plugin for it, later.
+
 ## Errors and crashes
 
 ```kotlin

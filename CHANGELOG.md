@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Play install referrer: with Google's Install Referrer library in the app (optional, `compileOnly` in the SDK),
+  the first launch reads the referrer once and sends its campaign parameters with `app_install`
+  (`props.install_referrer`); adnek attributes the install to that campaign. Apps without the library work as before
+  (a consumer ProGuard rule keeps R8 quiet about the missing classes).
+
 ## 0.1.1 (2026-12-14)
 
 - `Adnek.hasConsent` and `Adnek.isOptedOut` (Java: `hasConsent()`, `isOptedOut()`), like in the other adnek SDKs.

@@ -16,6 +16,7 @@ android {
 
     defaultConfig {
         minSdk = 23
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -48,6 +49,8 @@ kotlin {
 }
 
 dependencies {
+    // Optional: apps that want the Play install referrer add it themselves (PlayReferrer checks at runtime).
+    compileOnly(libs.installreferrer)
     testImplementation(libs.junit)
     testImplementation(libs.json) // org.json is part of Android; JVM tests need a real implementation
 }
